@@ -1,0 +1,25 @@
+{
+  "name": "@thread-me/cc-spec",
+  "version": "0.1.0",
+  "description": "cc-spec workflow skills pack and distributor",
+  "type": "module",
+  "bin": {
+    "cc-spec-init": "./dist/bin/init.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "pnpm build && node ./dist/bin/init.js --help"
+  },
+  "keywords": [
+    "spec-driven",
+    "skills"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^24.6.0",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "@inquirer/prompts": "^8.4.1"
+  }
+}

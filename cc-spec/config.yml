@@ -1,0 +1,7 @@
+# Minimal valid config
+schema: spec-driven
+
+# Optional global rules
+rules:
+  proposal:
+    - Keep structure clear
