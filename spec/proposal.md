@@ -33,9 +33,11 @@ cc-spec/
 
 - **执行位置**：项目根目录。
 - **已存在策略**：存在即清理，再创建/拷贝（自用初始版优先简化）。
+- **skills 源目录结构**：
+  - `skills/<skill-name>/SKILL.md`
 - **skills 分发（可多选）**：
-  - Cursor -> `.cursor/skills`
-  - Claude -> `.claude/skills`
+  - Cursor -> `.cursor/skills/<skill-name>/SKILL.md`
+  - Claude -> `.claude/skills/<skill-name>/SKILL.md`
 - **成功回执字段**：`projectRoot`、`createdPaths`、`distributedTo`
 - **失败回执字段**：`error`、`nextAction`
 
@@ -141,14 +143,14 @@ rules:
 
 - 当前项目目录：
   - `spec/`：用于驱动项目开发的 spec 文档
-  - `skills/`：要分发的 skills 目录
+  - `skills/`：要分发的 skills 目录（结构为 `skills/<skill-name>/SKILL.md`）
 
 ## 测试（本提案需求验收）
 
 > 说明：本节用于验证“cc-spec 工作流”这个需求本身是否可用。  
 > 每个具体需求的测试，应写在对应 spec/add 文件内的 `## 测试` 小节，两者不混用。
 
-- 初始化后能正确生成 `cc-spec/` 目录结构，并按选择分发到 `.cursor/skills` 与/或 `.claude/skills`。
+- 初始化后能正确生成 `cc-spec/` 目录结构，并按选择分发到 `.cursor/skills/<skill-name>/SKILL.md` 与/或 `.claude/skills/<skill-name>/SKILL.md`。
 - `cc-spec-new` / `cc-spec-add` 能基于描述生成唯一英文 slug，并正确切换激活 spec。
 - `cc-spec-use` 同时支持 `spec-name` 与拖拽 `file-path`，且只允许 `cc-spec/changes/` 下目标被激活。
 - `cc-spec-apply` 在成功时写入 `changelog`，失败时重试或记录阻塞并等待用户反馈后可再次执行。

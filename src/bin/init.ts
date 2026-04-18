@@ -2,6 +2,7 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { stdin as input, stdout as output } from "node:process";
+import { fileURLToPath } from "node:url";
 import { checkbox } from "@inquirer/prompts";
 
 type CliFlags = {
@@ -30,8 +31,8 @@ function printHelp(): void {
      - cc-spec/changes
      - cc-spec/config.yml
   2) 可选执行 skills 分发拷贝:
-  - skills/* -> .cursor/skills/*
-  - skills/* -> .claude/skills/*
+  - skills/<skill-name>/SKILL.md -> .cursor/skills/<skill-name>/SKILL.md
+  - skills/<skill-name>/SKILL.md -> .claude/skills/<skill-name>/SKILL.md
 
 补充交互:
   无参数且在终端交互模式下，会提示多选:
@@ -56,6 +57,26 @@ function printFailure(error: string, nextAction: string): never {
 
 function toPosixPath(filePath: string): string {
   return filePath.replace(/\\/g, "/");
+}
+
+function resolveSkillSourceDir(cwd: string): string | null {
+  const cliFile = fileURLToPath(import.meta.url);
+  const cliDir = path.dirname(cliFile);
+
+  // dist/bin/init.js -> ../../skills
+  // src/bin/init.ts (dev runtime) -> ../../skills
+  const candidates = [
+    path.resolve(cliDir, "..", "..", "skills"),
+    path.resolve(cliDir, "..", "skills"),
+    path.join(cwd, "skills")
+  ];
+
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
 }
 
 function createSpecRoot(projectRoot: string): string[] {
@@ -91,17 +112,28 @@ rules:
   ];
 }
 
-function copySkills(projectRoot: string, targetRoot: ".cursor" | ".claude"): string[] {
-  const sourceDir = path.join(projectRoot, "skills");
+function copySkills(
+  projectRoot: string,
+  sourceDir: string,
+  targetRoot: ".cursor" | ".claude"
+): string[] {
   const targetDir = path.join(projectRoot, targetRoot, "skills");
   mkdirSync(targetDir, { recursive: true });
 
   const copied: string[] = [];
-  for (const fileName of readdirSync(sourceDir)) {
-    const from = path.join(sourceDir, fileName);
-    const to = path.join(targetDir, fileName);
+  const entries = readdirSync(sourceDir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isDirectory()) {
+      continue;
+    }
+    const from = path.join(sourceDir, entry.name);
+    const skillMainFile = path.join(from, "SKILL.md");
+    if (!existsSync(skillMainFile)) {
+      continue;
+    }
+    const to = path.join(targetDir, entry.name);
     cpSync(from, to, { recursive: true, force: true });
-    copied.push(toPosixPath(path.relative(projectRoot, to)));
+    copied.push(toPosixPath(path.relative(projectRoot, path.join(to, "SKILL.md"))));
   }
   return copied;
 }
@@ -143,17 +175,20 @@ async function run(): Promise<void> {
   const distributedTo: string[] = [];
 
   if (targets.cursor || targets.claude) {
-    const sourceDir = path.join(projectRoot, "skills");
-    if (!existsSync(sourceDir)) {
-      printFailure("未找到 skills 目录。", "请确认当前目录存在 skills/*.md 后重试。");
+    const sourceDir = resolveSkillSourceDir(projectRoot);
+    if (!sourceDir) {
+      printFailure(
+        "未找到可用的 skills 源目录。",
+        "请确认 CLI 包内存在 skills/<skill-name>/SKILL.md，或当前目录存在同结构后重试。"
+      );
     }
 
     if (targets.cursor) {
-      createdPaths.push(...copySkills(projectRoot, ".cursor"));
+      createdPaths.push(...copySkills(projectRoot, sourceDir, ".cursor"));
       distributedTo.push(".cursor/skills");
     }
     if (targets.claude) {
-      createdPaths.push(...copySkills(projectRoot, ".claude"));
+      createdPaths.push(...copySkills(projectRoot, sourceDir, ".claude"));
       distributedTo.push(".claude/skills");
     }
   }
