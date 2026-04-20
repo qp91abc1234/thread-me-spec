@@ -1,65 +1,53 @@
 #!/usr/bin/env node
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import fs from "node:fs";
 import path from "node:path";
-import { stdin as input, stdout as output } from "node:process";
+import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { checkbox } from "@inquirer/prompts";
+import chalk from "chalk";
+import { Command } from "commander";
+import { select } from "@inquirer/prompts";
 
 type CliFlags = {
   cursor: boolean;
   claude: boolean;
-  help: boolean;
 };
-
-function parseFlags(argv: string[]): CliFlags {
-  return {
-    cursor: argv.includes("--cursor"),
-    claude: argv.includes("--claude"),
-    help: argv.includes("--help")
-  };
-}
-
-function printHelp(): void {
-  process.stdout.write(`cc-spec-init
-
-用法:
-  cc-spec-init [--cursor] [--claude]
-
-说明:
-  1) 初始化 cc-spec 目录结构:
-     - cc-spec/archives
-     - cc-spec/changes
-     - cc-spec/config.yml
-  2) 可选执行 skills 分发拷贝:
-  - skills/<skill-name>/SKILL.md -> .cursor/skills/<skill-name>/SKILL.md
-  - skills/<skill-name>/SKILL.md -> .claude/skills/<skill-name>/SKILL.md
-
-补充交互:
-  无参数且在终端交互模式下，会提示多选:
-  - 空格: 选择/取消
-  - 回车: 确认
-`);
-}
-
-function printFailure(error: string, nextAction: string): never {
-  process.stderr.write(
-    `${JSON.stringify(
-      {
-        error,
-        nextAction
-      },
-      null,
-      2
-    )}\n`
-  );
-  process.exit(1);
-}
 
 function toPosixPath(filePath: string): string {
   return filePath.replace(/\\/g, "/");
 }
 
-function resolveSkillSourceDir(cwd: string): string | null {
+/** 统一 JSON 序列化输出；error 会写入 stderr 并 exit(1) */
+function print(kind: 'error' | 'log', payload: Record<string, unknown>) {
+  const text = JSON.stringify(payload, null, 2);
+  if (kind === "error") {
+    console.error(text);
+    process.exit(1);
+  }
+  console.log(text);
+}
+
+function parseFlags(): CliFlags {
+  const program = new Command();
+  program.configureOutput({
+    writeErr: (str) => console.error(chalk.red(str))
+  });
+  program
+    .name("cc-spec-init")
+    .description("初始化 cc-spec 目录，并可分发 skills 到 Cursor / Claude")
+    .option("--cursor", "分发 skills 到 .cursor/skills")
+    .option("--claude", "分发 skills 到 .claude/skills")
+    .helpOption("-h, --help", "显示帮助")
+    .showHelpAfterError()
+    .parse(process.argv);
+
+  const options = program.opts<{ cursor?: boolean; claude?: boolean }>();
+  return {
+    cursor: Boolean(options.cursor),
+    claude: Boolean(options.claude)
+  };
+}
+
+function resolveSkillSourceDir(): string | null {
   const cliFile = fileURLToPath(import.meta.url);
   const cliDir = path.dirname(cliFile);
 
@@ -67,16 +55,38 @@ function resolveSkillSourceDir(cwd: string): string | null {
   // src/bin/init.ts (dev runtime) -> ../../skills
   const candidates = [
     path.resolve(cliDir, "..", "..", "skills"),
-    path.resolve(cliDir, "..", "skills"),
-    path.join(cwd, "skills")
+    path.resolve(cliDir, "..", "skills")
   ];
 
   for (const candidate of candidates) {
-    if (existsSync(candidate)) {
+    if (fs.existsSync(candidate)) {
       return candidate;
     }
   }
   return null;
+}
+
+async function resolveDistributionTargets(
+  initialFlags: CliFlags
+): Promise<{ cursor: boolean; claude: boolean }> {
+  if (initialFlags.cursor || initialFlags.claude) {
+    return { cursor: initialFlags.cursor, claude: initialFlags.claude };
+  }
+
+  const answer = await select<"cursor" | "claude" | "both">({
+    message: "请选择 skills 分发目标",
+    choices: [
+      { name: "仅 Cursor (.cursor/skills)", value: "cursor" },
+      { name: "仅 Claude (.claude/skills)", value: "claude" },
+      { name: "Cursor + Claude", value: "both" }
+    ],
+    default: "both"
+  });
+
+  return {
+    cursor: answer === "cursor" || answer === "both",
+    claude: answer === "claude" || answer === "both"
+  };
 }
 
 function createSpecRoot(projectRoot: string): string[] {
@@ -85,13 +95,13 @@ function createSpecRoot(projectRoot: string): string[] {
   const changesDir = path.join(specRoot, "changes");
   const configPath = path.join(specRoot, "config.yml");
 
-  if (existsSync(specRoot)) {
-    rmSync(specRoot, { recursive: true, force: true });
+  if (fs.existsSync(specRoot)) {
+    fs.rmSync(specRoot, { recursive: true, force: true });
   }
 
-  mkdirSync(archivesDir, { recursive: true });
-  mkdirSync(changesDir, { recursive: true });
-  writeFileSync(
+  fs.mkdirSync(archivesDir, { recursive: true });
+  fs.mkdirSync(changesDir, { recursive: true });
+  fs.writeFileSync(
     configPath,
     `# Minimal valid config
 schema: spec-driven
@@ -118,56 +128,28 @@ function copySkills(
   targetRoot: ".cursor" | ".claude"
 ): string[] {
   const targetDir = path.join(projectRoot, targetRoot, "skills");
-  mkdirSync(targetDir, { recursive: true });
+  fs.mkdirSync(targetDir, { recursive: true });
 
   const copied: string[] = [];
-  const entries = readdirSync(sourceDir, { withFileTypes: true });
+  const entries = fs.readdirSync(sourceDir, { withFileTypes: true });
   for (const entry of entries) {
     if (!entry.isDirectory()) {
       continue;
     }
     const from = path.join(sourceDir, entry.name);
     const skillMainFile = path.join(from, "SKILL.md");
-    if (!existsSync(skillMainFile)) {
+    if (!fs.existsSync(skillMainFile)) {
       continue;
     }
     const to = path.join(targetDir, entry.name);
-    cpSync(from, to, { recursive: true, force: true });
+    fs.cpSync(from, to, { recursive: true, force: true });
     copied.push(toPosixPath(path.relative(projectRoot, path.join(to, "SKILL.md"))));
   }
   return copied;
 }
 
-async function resolveDistributionTargets(
-  initialFlags: CliFlags
-): Promise<{ cursor: boolean; claude: boolean }> {
-  if (initialFlags.cursor || initialFlags.claude) {
-    return { cursor: initialFlags.cursor, claude: initialFlags.claude };
-  }
-
-  if (!input.isTTY || !output.isTTY) {
-    return { cursor: false, claude: false };
-  }
-  const answers = await checkbox({
-    message: "请选择 skills 分发目标（空格选择/取消，回车确认）",
-    choices: [
-      { name: "Cursor (.cursor/skills)", value: "cursor" },
-      { name: "Claude (.claude/skills)", value: "claude" }
-    ]
-  });
-
-  return {
-    cursor: answers.includes("cursor"),
-    claude: answers.includes("claude")
-  };
-}
-
 async function run(): Promise<void> {
-  const flags = parseFlags(process.argv.slice(2));
-  if (flags.help) {
-    printHelp();
-    return;
-  }
+  const flags = parseFlags();
 
   const targets = await resolveDistributionTargets(flags);
   const projectRoot = process.cwd();
@@ -175,38 +157,37 @@ async function run(): Promise<void> {
   const distributedTo: string[] = [];
 
   if (targets.cursor || targets.claude) {
-    const sourceDir = resolveSkillSourceDir(projectRoot);
+    const sourceDir = resolveSkillSourceDir();
     if (!sourceDir) {
-      printFailure(
-        "未找到可用的 skills 源目录。",
-        "请确认 CLI 包内存在 skills/<skill-name>/SKILL.md，或当前目录存在同结构后重试。"
-      );
-    }
-
-    if (targets.cursor) {
-      createdPaths.push(...copySkills(projectRoot, sourceDir, ".cursor"));
-      distributedTo.push(".cursor/skills");
-    }
-    if (targets.claude) {
-      createdPaths.push(...copySkills(projectRoot, sourceDir, ".claude"));
-      distributedTo.push(".claude/skills");
-    }
+      print("error", {
+        error: "未找到可用的 skills 源目录。",
+        nextAction:
+          "请确认 CLI 包内存在 skills/<skill-name>/SKILL.md，或当前目录存在同结构后重试。"
+      });
+    } else {
+      if (targets.cursor) {
+        createdPaths.push(...copySkills(projectRoot, sourceDir, ".cursor"));
+        distributedTo.push(".cursor/skills");
+      }
+      
+      if (targets.claude) {
+        createdPaths.push(...copySkills(projectRoot, sourceDir, ".claude"));
+        distributedTo.push(".claude/skills");
+      }
+    }    
   }
 
-  process.stdout.write(
-    `${JSON.stringify(
-      {
-        projectRoot,
-        createdPaths,
-        distributedTo
-      },
-      null,
-      2
-    )}\n`
-  );
+  print("log", {
+    projectRoot,
+    createdPaths,
+    distributedTo
+  });
 }
 
 run().catch((error: unknown) => {
   const message = error instanceof Error ? error.message : "Unknown error";
-  printFailure(message, "请检查输入参数并重试。");
+  print("error", {
+    error: message,
+    nextAction: "请检查输入参数并重试。"
+  });
 });
